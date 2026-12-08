@@ -22,6 +22,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.ui.BmsScreen
 import com.example.ui.theme.NavyPrimary
@@ -49,7 +50,6 @@ fun screenIcon(screen: BmsScreen, selected: Boolean): ImageVector {
 @Composable
 fun PremamSidebarContent(
     companyName: String,
-    isDemoData: Boolean,
     currentScreen: BmsScreen,
     onSelectScreen: (BmsScreen) -> Unit,
     modifier: Modifier = Modifier
@@ -93,7 +93,7 @@ fun PremamSidebarContent(
             }
         }
 
-        // Prototype Badge
+        // Storage Status Badge
         Box(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
@@ -103,7 +103,7 @@ fun PremamSidebarContent(
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             Text(
-                text = if (isDemoData) "DEMO DATA • LOCAL PROTOTYPE" else "LOCAL STORAGE PROTOTYPE",
+                text = "AES-GCM ENCRYPTED STORAGE",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFFCCFBF1)
             )
@@ -163,7 +163,7 @@ fun PremamSidebarContent(
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
         Text(
-            text = "Zero-Cost Offline Prototype v1.0",
+            text = "Zero-Cost Offline • v${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.labelSmall,
             color = Color.White.copy(alpha = 0.5f),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)

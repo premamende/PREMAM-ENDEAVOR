@@ -258,7 +258,7 @@ fun SearchAndFilterBar(
 }
 
 @Composable
-fun DemoDataBanner(isDemoData: Boolean, modifier: Modifier = Modifier) {
+fun LocalStorageBanner(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = NavyPrimary.copy(alpha = 0.06f),
@@ -272,21 +272,51 @@ fun DemoDataBanner(isDemoData: Boolean, modifier: Modifier = Modifier) {
         ) {
             Icon(
                 imageVector = Icons.Outlined.Info,
-                contentDescription = "Prototype Info",
+                contentDescription = "Local Storage Info",
                 tint = TealAccent,
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = if (isDemoData) {
-                    "DEMO DATA Prototype • Stored locally on device (no cloud sync, multi-user auth, or production accounting)."
-                } else {
-                    "Local Prototype Mode • Stored on this device only (zero cloud or paid services)."
-                },
+                text = "Encrypted Local Storage (AES-256-GCM) • All records remain offline on this device.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
+}
+
+@Composable
+fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    confirmLabel: String = "Delete",
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = RoseDanger),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("confirm_delete_button")
+            ) {
+                Text(confirmLabel, color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -717,6 +747,8 @@ fun LabeledTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     singleLine: Boolean = true,
     maxLines: Int = 1,
+    isError: Boolean = false,
+    supportingText: String? = null,
     testTag: String? = null
 ) {
     OutlinedTextField(
@@ -725,6 +757,10 @@ fun LabeledTextField(
         label = { Text(label) },
         singleLine = singleLine,
         maxLines = maxLines,
+        isError = isError,
+        supportingText = if (supportingText != null) {
+            { Text(supportingText, style = MaterialTheme.typography.labelSmall) }
+        } else null,
         keyboardOptions = keyboardOptions,
         shape = RoundedCornerShape(10.dp),
         modifier = modifier

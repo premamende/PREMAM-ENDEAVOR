@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppDatabaseSnapshot
 import com.example.data.PaymentRecord
+import com.example.security.InputValidators
 import com.example.ui.Formatters
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -33,6 +34,7 @@ fun PaymentCollectionScreen(
     var modeFilter by remember { mutableStateOf("All") }
     var showForm by remember { mutableStateOf(false) }
     var preselectedInvoiceId by remember { mutableStateOf<String?>(null) }
+    var pendingDeletePayment by remember { mutableStateOf<PaymentRecord?>(null) }
 
     val totalCollected = snapshot.payments.sumOf { it.amount }
     val totalOutstanding = snapshot.invoices.sumOf { it.balanceDue }
@@ -202,7 +204,7 @@ fun PaymentCollectionScreen(
                                 ),
                                 color = EmeraldSuccess
                             )
-                            IconButton(onClick = { onDeletePayment(pay.id) }) {
+                            IconButton(onClick = { pendingDeletePayment = pay }) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Reverse payment", tint = RoseDanger)
                             }
                         }
@@ -220,6 +222,19 @@ fun PaymentCollectionScreen(
             onSave = { payment, postToAccounting ->
                 onRecordPayment(payment, postToAccounting)
                 showForm = false
+            }
+        )
+    }
+
+    pendingDeletePayment?.let { pay ->
+        ConfirmDeleteDialog(
+            title = "Reverse & Delete Payment?",
+            message = "Reverse receipt ${pay.receiptNo} for ${Formatters.formatCurrency(pay.amount, sym)} and update linked invoice balance?",
+            confirmLabel = "Reverse Payment",
+            onDismiss = { pendingDeletePayment = null },
+            onConfirm = {
+                onDeletePayment(pay.id)
+                pendingDeletePayment = null
             }
         )
     }
@@ -258,10 +273,13 @@ private fun RecordPaymentDialog(
         "${it.invoiceNo} (Due ${Formatters.formatCurrency(it.balanceDue, snapshot.settings.currencySymbol)})"
     } ?: invoiceOptions.first()
 
+    val amountValid = InputValidators.isValidPositiveNumber(amountText)
+    val dateValid = InputValidators.isValidIsoDate(paymentDate)
+
     FormDialogShell(
         title = "Record Payment Receipt",
         confirmLabel = "Post Payment",
-        confirmEnabled = selectedClient != null && (amountText.toDoubleOrNull() ?: 0.0) > 0.0,
+        confirmEnabled = selectedClient != null && amountValid && dateValid,
         onDismiss = onDismiss,
         onConfirm = {
             val client = selectedClient ?: return@FormDialogShell
@@ -269,7 +287,7 @@ private fun RecordPaymentDialog(
             onSave(
                 PaymentRecord(
                     id = Formatters.newId("pay"),
-                    receiptNo = "RCPT-2612-0${snapshot.payments.size + 1}",
+                    receiptNo = "RCPT-${String.format("%03d", snapshot.payments.size + 1)}",
                     clientId = client.id,
                     invoiceId = selectedInvoiceId,
                     amount = amt,
@@ -316,10 +334,19 @@ private fun RecordPaymentDialog(
                 { amountText = it },
                 "Amount Received *",
                 modifier = Modifier.weight(1f),
+                isError = amountText.isNotBlank() && !amountValid,
+                supportingText = if (amountText.isNotBlank() && !amountValid) "Enter > 0" else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 testTag = "payment_amount_input"
             )
-            LabeledTextField(paymentDate, { paymentDate = it }, "Date", modifier = Modifier.weight(1f))
+            LabeledTextField(
+                paymentDate,
+                { paymentDate = it },
+                "Date (YYYY-MM-DD)",
+                modifier = Modifier.weight(1f),
+                isError = !dateValid,
+                supportingText = if (!dateValid) "Use YYYY-MM-DD" else null
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DropdownSelectorField(

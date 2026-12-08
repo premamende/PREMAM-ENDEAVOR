@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppDatabaseSnapshot
 import com.example.data.ClientRecord
+import com.example.security.InputValidators
 import com.example.ui.Formatters
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -35,6 +36,7 @@ fun ClientMasterScreen(
     var editingClient by remember { mutableStateOf<ClientRecord?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var viewingClient by remember { mutableStateOf<ClientRecord?>(null) }
+    var pendingDeleteClient by remember { mutableStateOf<ClientRecord?>(null) }
 
     val filtered = remember(snapshot.clients, search, statusFilter) {
         snapshot.clients.filter { c ->
@@ -212,7 +214,7 @@ fun ClientMasterScreen(
                                 }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Edit client", tint = TealAccent)
                                 }
-                                IconButton(onClick = { onDeleteClient(client.id) }) {
+                                IconButton(onClick = { pendingDeleteClient = client }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete client", tint = RoseDanger)
                                 }
                             }
@@ -226,7 +228,7 @@ fun ClientMasterScreen(
     if (showForm) {
         ClientFormDialog(
             initial = editingClient,
-            nextCode = "PE-${101 + snapshot.clients.size}",
+            nextCode = "CL-${String.format("%03d", snapshot.clients.size + 1)}",
             onDismiss = { showForm = false },
             onSave = {
                 onSaveClient(it)
@@ -247,6 +249,19 @@ fun ClientMasterScreen(
             }
         )
     }
+
+    pendingDeleteClient?.let { client ->
+        ConfirmDeleteDialog(
+            title = "Delete Client Record?",
+            message = "Remove ${client.businessName} (${client.code}) from Client Master? Existing invoices and ledger history remain intact.",
+            confirmLabel = "Delete Client",
+            onDismiss = { pendingDeleteClient = null },
+            onConfirm = {
+                onDeleteClient(client.id)
+                pendingDeleteClient = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -262,16 +277,24 @@ private fun ClientFormDialog(
     var phone by remember { mutableStateOf(initial?.phone ?: "") }
     var email by remember { mutableStateOf(initial?.email ?: "") }
     var gstinPan by remember { mutableStateOf(initial?.gstinPan ?: "") }
-    var serviceType by remember { mutableStateOf(initial?.serviceType ?: "GST & Monthly Accounting") }
-    var retainerText by remember { mutableStateOf(initial?.monthlyRetainer?.toInt()?.toString() ?: "25000") }
+    var serviceType by remember { mutableStateOf(initial?.serviceType ?: "") }
+    var retainerText by remember { mutableStateOf(initial?.monthlyRetainer?.toInt()?.toString() ?: "") }
     var status by remember { mutableStateOf(initial?.status ?: "Active") }
     var address by remember { mutableStateOf(initial?.address ?: "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
 
+    val phoneValid = InputValidators.isValidOptionalPhone(phone)
+    val emailValid = InputValidators.isValidOptionalEmail(email)
+    val retainerValid = InputValidators.isValidNonNegativeNumber(retainerText)
+
     FormDialogShell(
         title = if (initial == null) "Add New Client" else "Edit Client",
         confirmLabel = "Save Client",
-        confirmEnabled = businessName.isNotBlank() && contactPerson.isNotBlank(),
+        confirmEnabled = businessName.isNotBlank() &&
+            contactPerson.isNotBlank() &&
+            phoneValid &&
+            emailValid &&
+            retainerValid,
         onDismiss = onDismiss,
         onConfirm = {
             onSave(
@@ -305,12 +328,36 @@ private fun ClientFormDialog(
         LabeledTextField(businessName, { businessName = it }, "Business / Legal Name *", testTag = "client_name_input")
         LabeledTextField(contactPerson, { contactPerson = it }, "Primary Contact Person *", testTag = "client_contact_input")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LabeledTextField(phone, { phone = it }, "Phone", modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-            LabeledTextField(email, { email = it }, "Email", modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+            LabeledTextField(
+                phone,
+                { phone = it },
+                "Phone",
+                modifier = Modifier.weight(1f),
+                isError = !phoneValid,
+                supportingText = if (!phoneValid) "Enter 7+ digits" else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+            )
+            LabeledTextField(
+                email,
+                { email = it },
+                "Email",
+                modifier = Modifier.weight(1f),
+                isError = !emailValid,
+                supportingText = if (!emailValid) "Invalid email" else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LabeledTextField(gstinPan, { gstinPan = it }, "GSTIN / PAN", modifier = Modifier.weight(1f))
-            LabeledTextField(retainerText, { retainerText = it }, "Monthly Retainer", modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            LabeledTextField(
+                retainerText,
+                { retainerText = it },
+                "Monthly Retainer",
+                modifier = Modifier.weight(1f),
+                isError = !retainerValid,
+                supportingText = if (!retainerValid) "Must be ≥ 0" else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
         }
         LabeledTextField(serviceType, { serviceType = it }, "Engagement / Service Type")
         LabeledTextField(address, { address = it }, "Registered Address", singleLine = false, maxLines = 2)

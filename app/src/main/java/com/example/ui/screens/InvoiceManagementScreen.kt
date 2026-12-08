@@ -27,6 +27,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.AppDatabaseSnapshot
 import com.example.data.InvoiceItem
 import com.example.data.InvoiceRecord
+import com.example.security.InputValidators
 import com.example.ui.Formatters
 import com.example.ui.PrintHelper
 import com.example.ui.components.*
@@ -44,6 +45,7 @@ fun InvoiceManagementScreen(
     var editingInvoice by remember { mutableStateOf<InvoiceRecord?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var previewInvoice by remember { mutableStateOf<InvoiceRecord?>(null) }
+    var pendingDeleteInvoice by remember { mutableStateOf<InvoiceRecord?>(null) }
 
     val totalInvoiced = snapshot.invoices.sumOf { it.grandTotal }
     val totalCollected = snapshot.invoices.sumOf { it.paidAmount }
@@ -209,7 +211,7 @@ fun InvoiceManagementScreen(
                                 }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Edit invoice", tint = TealAccent)
                                 }
-                                IconButton(onClick = { onDeleteInvoice(inv.id) }) {
+                                IconButton(onClick = { pendingDeleteInvoice = inv }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete invoice", tint = RoseDanger)
                                 }
                             }
@@ -239,6 +241,19 @@ fun InvoiceManagementScreen(
             onDismiss = { previewInvoice = null }
         )
     }
+
+    pendingDeleteInvoice?.let { inv ->
+        ConfirmDeleteDialog(
+            title = "Delete Invoice?",
+            message = "Delete ${inv.invoiceNo} (${Formatters.formatCurrency(inv.grandTotal, sym)})? This cannot be undone.",
+            confirmLabel = "Delete Invoice",
+            onDismiss = { pendingDeleteInvoice = null },
+            onConfirm = {
+                onDeleteInvoice(inv.id)
+                pendingDeleteInvoice = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -255,35 +270,42 @@ private fun InvoiceFormDialog(
     } ?: 0
 
     var selectedClientIdx by remember { mutableStateOf(initialClientIdx) }
-    var invoiceNo by remember { mutableStateOf(initial?.invoiceNo ?: "PE-2026-${108 + snapshot.invoices.size}") }
+    var invoiceNo by remember { mutableStateOf(initial?.invoiceNo ?: "INV-${String.format("%03d", snapshot.invoices.size + 1)}") }
     var issueDate by remember { mutableStateOf(initial?.issueDate ?: Formatters.todayIso()) }
     var dueDate by remember { mutableStateOf(initial?.dueDate ?: Formatters.todayIso()) }
-    var taxText by remember { mutableStateOf((initial?.taxPercent ?: snapshot.settings.defaultTaxPercent).toString()) }
-    var discountText by remember { mutableStateOf((initial?.discount ?: 0.0).toInt().toString()) }
+    var taxText by remember { mutableStateOf(initial?.taxPercent?.toString() ?: if (snapshot.settings.defaultTaxPercent > 0) snapshot.settings.defaultTaxPercent.toString() else "0") }
+    var discountText by remember { mutableStateOf(initial?.discount?.toInt()?.toString() ?: "0") }
     var status by remember { mutableStateOf(initial?.status ?: "Sent") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
 
-    // Up to multiple line items
+    // User adds invoice line items
     var items by remember {
-        mutableStateOf(
-            initial?.items ?: listOf(
-                InvoiceItem("Monthly Accounting & Compliance Retainer", 1.0, 25000.0)
-            )
-        )
+        mutableStateOf(initial?.items ?: emptyList())
     }
     var newDesc by remember { mutableStateOf("") }
     var newQty by remember { mutableStateOf("1") }
     var newRate by remember { mutableStateOf("") }
 
+    val issueValid = InputValidators.isValidIsoDate(issueDate)
+    val dueValid = InputValidators.isValidIsoDate(dueDate)
+    val taxValid = InputValidators.isValidTaxPercent(taxText)
+    val discountValid = InputValidators.isValidNonNegativeNumber(discountText)
+
     val subtotal = items.sumOf { it.lineTotal }
-    val discount = discountText.toDoubleOrNull() ?: 0.0
-    val taxPct = taxText.toDoubleOrNull() ?: 0.0
+    val discount = discountText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val taxPct = taxText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
     val grandTotal = ((subtotal - discount).coerceAtLeast(0.0)) * (1.0 + taxPct / 100.0)
 
     FormDialogShell(
         title = if (initial == null) "Create Tax Invoice" else "Edit Invoice",
         confirmLabel = "Save Invoice",
-        confirmEnabled = snapshot.clients.isNotEmpty() && invoiceNo.isNotBlank() && items.isNotEmpty(),
+        confirmEnabled = snapshot.clients.isNotEmpty() &&
+            invoiceNo.isNotBlank() &&
+            items.isNotEmpty() &&
+            issueValid &&
+            dueValid &&
+            taxValid &&
+            discountValid,
         onDismiss = onDismiss,
         onConfirm = {
             val client = snapshot.clients.getOrNull(selectedClientIdx) ?: return@FormDialogShell
@@ -325,8 +347,22 @@ private fun InvoiceFormDialog(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LabeledTextField(issueDate, { issueDate = it }, "Issue Date", modifier = Modifier.weight(1f))
-            LabeledTextField(dueDate, { dueDate = it }, "Due Date", modifier = Modifier.weight(1f))
+            LabeledTextField(
+                issueDate,
+                { issueDate = it },
+                "Issue Date",
+                modifier = Modifier.weight(1f),
+                isError = !issueValid,
+                supportingText = if (!issueValid) "YYYY-MM-DD" else null
+            )
+            LabeledTextField(
+                dueDate,
+                { dueDate = it },
+                "Due Date",
+                modifier = Modifier.weight(1f),
+                isError = !dueValid,
+                supportingText = if (!dueValid) "YYYY-MM-DD" else null
+            )
         }
 
         HorizontalDivider()
@@ -359,8 +395,8 @@ private fun InvoiceFormDialog(
         OutlinedButton(
             onClick = {
                 val r = newRate.toDoubleOrNull() ?: 0.0
-                val q = newQty.toDoubleOrNull() ?: 1.0
-                if (newDesc.isNotBlank() && r > 0.0) {
+                val q = newQty.toDoubleOrNull() ?: 0.0
+                if (newDesc.isNotBlank() && r > 0.0 && q > 0.0) {
                     items = items + InvoiceItem(newDesc.trim(), q, r)
                     newDesc = ""
                     newQty = "1"
@@ -375,8 +411,24 @@ private fun InvoiceFormDialog(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LabeledTextField(taxText, { taxText = it }, "Tax % (e.g. 18)", modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            LabeledTextField(discountText, { discountText = it }, "Discount", modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            LabeledTextField(
+                taxText,
+                { taxText = it },
+                "Tax % (0-100)",
+                modifier = Modifier.weight(1f),
+                isError = !taxValid,
+                supportingText = if (!taxValid) "0–100" else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
+            LabeledTextField(
+                discountText,
+                { discountText = it },
+                "Discount",
+                modifier = Modifier.weight(1f),
+                isError = !discountValid,
+                supportingText = if (!discountValid) "Must be ≥ 0" else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
         }
         Text(
             "Estimated Grand Total: ${Formatters.formatCurrency(grandTotal, sym, 2)}",
@@ -458,9 +510,15 @@ fun PrintableInvoiceDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(s.companyName, style = MaterialTheme.typography.titleLarge, color = NavyPrimary)
-                            Text(s.tagline, style = MaterialTheme.typography.bodySmall, color = TealAccent)
-                            Text(s.address, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                            Text("GSTIN: ${s.taxId}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = TextSecondary)
+                            if (s.tagline.isNotBlank()) {
+                                Text(s.tagline, style = MaterialTheme.typography.bodySmall, color = TealAccent)
+                            }
+                            if (s.address.isNotBlank()) {
+                                Text(s.address, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            }
+                            if (s.taxId.isNotBlank()) {
+                                Text("GSTIN: ${s.taxId}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = TextSecondary)
+                            }
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text("TAX INVOICE", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
@@ -535,7 +593,7 @@ fun PrintableInvoiceDialog(
 
                     HorizontalDivider(color = SlateBorder)
                     Text(
-                        "Prototype Demo Document — Generated locally by Premam Endeavor BMS.",
+                        "Generated locally by ${s.companyName} BMS.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted
                     )

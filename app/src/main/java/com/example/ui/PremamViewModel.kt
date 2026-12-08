@@ -1,12 +1,22 @@
 package com.example.ui
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.*
+import com.example.security.PinSecurityManager
+import com.example.security.PinVerifyResult
+import com.example.update.GitHubReleaseClient
+import com.example.update.UpdateCheckOutcome
+import com.example.update.UpdateInfo
+import com.example.update.UpdateNotificationHelper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class BmsScreen(
@@ -29,11 +39,29 @@ enum class BmsScreen(
     SETTINGS("settings", "Settings", "Settings", "SYSTEM")
 }
 
+enum class LockState {
+    SETUP_PIN,
+    LOCKED,
+    UNLOCKED
+}
+
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data class UpdateAvailable(val info: UpdateInfo) : UpdateUiState
+    data class UpToDate(val latestVersion: String) : UpdateUiState
+    data object Offline : UpdateUiState
+    data object NotConfigured : UpdateUiState
+    data class Error(val message: String) : UpdateUiState
+}
+
 class PremamViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = LocalStoreRepository(application.applicationContext)
+    private val appContext = application.applicationContext
+    private val repository = LocalStoreRepository(appContext)
+    private val pinSecurity = PinSecurityManager(appContext)
 
-    private val _snapshot = MutableStateFlow(DemoDataSeed.createSeed())
+    private val _snapshot = MutableStateFlow(repository.createEmptySnapshot())
     val snapshot: StateFlow<AppDatabaseSnapshot> = _snapshot.asStateFlow()
 
     private val _isLoaded = MutableStateFlow(false)
@@ -45,14 +73,60 @@ class PremamViewModel(application: Application) : AndroidViewModel(application) 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _lockState = MutableStateFlow(
+        if (pinSecurity.hasPinConfigured()) LockState.LOCKED else LockState.SETUP_PIN
+    )
+    val lockState: StateFlow<LockState> = _lockState.asStateFlow()
+
+    private val _pinError = MutableStateFlow<String?>(null)
+    val pinError: StateFlow<String?> = _pinError.asStateFlow()
+
+    private val _lockoutSeconds = MutableStateFlow(pinSecurity.getRemainingLockoutSeconds())
+    val lockoutSeconds: StateFlow<Int> = _lockoutSeconds.asStateFlow()
+
+    private val _biometricEnabled = MutableStateFlow(pinSecurity.isBiometricEnabled())
+    val biometricEnabled: StateFlow<Boolean> = _biometricEnabled.asStateFlow()
+
+    private val _inactivityTimeoutSeconds = MutableStateFlow(pinSecurity.getInactivityTimeoutSeconds())
+    val inactivityTimeoutSeconds: StateFlow<Int> = _inactivityTimeoutSeconds.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    @Volatile
+    private var lastInteractionElapsedMs: Long = SystemClock.elapsedRealtime()
+    private var autoCheckTriggeredOnce = false
+
     init {
         viewModelScope.launch {
             _snapshot.value = repository.loadSnapshot()
             _isLoaded.value = true
+            _lockState.value = if (pinSecurity.hasPinConfigured()) LockState.LOCKED else LockState.SETUP_PIN
+            if (_snapshot.value.settings.autoCheckUpdates &&
+                _snapshot.value.settings.githubRepo.isNotBlank() &&
+                !autoCheckTriggeredOnce
+            ) {
+                autoCheckTriggeredOnce = true
+                checkForUpdates(manual = false)
+            }
+        }
+
+        viewModelScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                if (_lockoutSeconds.value > 0) {
+                    _lockoutSeconds.value = pinSecurity.getRemainingLockoutSeconds()
+                    if (_lockoutSeconds.value == 0) {
+                        _pinError.value = null
+                    }
+                }
+                checkInactivityNow()
+            }
         }
     }
 
     fun navigateTo(screen: BmsScreen) {
+        recordUserInteraction()
         _currentScreen.value = screen
     }
 
@@ -60,11 +134,173 @@ class PremamViewModel(application: Application) : AndroidViewModel(application) 
         _statusMessage.value = null
     }
 
+    fun recordUserInteraction() {
+        lastInteractionElapsedMs = SystemClock.elapsedRealtime()
+    }
+
+    fun checkInactivityNow() {
+        if (_lockState.value != LockState.UNLOCKED) return
+        val elapsedMs = SystemClock.elapsedRealtime() - lastInteractionElapsedMs
+        val timeoutMs = _inactivityTimeoutSeconds.value * 1000L
+        if (elapsedMs >= timeoutMs) {
+            _lockState.value = LockState.LOCKED
+            _pinError.value = "Session locked after ${_inactivityTimeoutSeconds.value}s of inactivity."
+        }
+    }
+
+    fun lockNow() {
+        if (pinSecurity.hasPinConfigured()) {
+            _lockState.value = LockState.LOCKED
+            _pinError.value = null
+        }
+    }
+
+    // ---- PIN & Biometric Security ----
+    fun setupPin(pin: String, confirmPin: String) {
+        if (pin != confirmPin) {
+            _pinError.value = "PIN entries do not match."
+            return
+        }
+        val err = pinSecurity.setupPin(pin)
+        if (err != null) {
+            _pinError.value = err
+            return
+        }
+        _pinError.value = null
+        recordUserInteraction()
+        _lockState.value = LockState.UNLOCKED
+        _statusMessage.value = "Security PIN configured & local data encrypted"
+    }
+
+    fun unlockWithPin(pin: String) {
+        when (val result = pinSecurity.verifyPin(pin)) {
+            PinVerifyResult.Success -> {
+                _pinError.value = null
+                _lockoutSeconds.value = 0
+                recordUserInteraction()
+                _lockState.value = LockState.UNLOCKED
+            }
+            is PinVerifyResult.InvalidPin -> {
+                _pinError.value = "Incorrect PIN. ${result.remainingAttempts} attempt(s) remaining."
+            }
+            is PinVerifyResult.LockedOut -> {
+                _lockoutSeconds.value = result.remainingSeconds
+                _pinError.value = "Too many failed attempts. Wait ${result.remainingSeconds}s."
+            }
+        }
+    }
+
+    fun unlockWithBiometricSuccess() {
+        pinSecurity.resetFailuresOnBiometricSuccess()
+        _pinError.value = null
+        _lockoutSeconds.value = 0
+        recordUserInteraction()
+        _lockState.value = LockState.UNLOCKED
+    }
+
+    fun changePin(currentPin: String, newPin: String, confirmNewPin: String): String? {
+        if (newPin != confirmNewPin) {
+            return "New PIN confirmation does not match."
+        }
+        val err = pinSecurity.changePin(currentPin, newPin)
+        if (err == null) {
+            _statusMessage.value = "Security PIN updated successfully"
+        }
+        return err
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        pinSecurity.setBiometricEnabled(enabled)
+        _biometricEnabled.value = enabled
+        _statusMessage.value = if (enabled) "Fingerprint unlock enabled" else "Fingerprint unlock disabled"
+    }
+
+    fun setInactivityTimeoutSeconds(seconds: Int) {
+        pinSecurity.setInactivityTimeoutSeconds(seconds)
+        _inactivityTimeoutSeconds.value = pinSecurity.getInactivityTimeoutSeconds()
+        recordUserInteraction()
+        _statusMessage.value = "Auto-lock timer set to ${_inactivityTimeoutSeconds.value}s"
+    }
+
+    // ---- GitHub Releases App Update ----
+    fun checkForUpdates(manual: Boolean = true) {
+        viewModelScope.launch {
+            val repo = _snapshot.value.settings.githubRepo
+            if (repo.isBlank()) {
+                _updateState.value = UpdateUiState.NotConfigured
+                if (manual) {
+                    _statusMessage.value = "Set your GitHub repository (owner/repo) in Settings to check updates."
+                }
+                return@launch
+            }
+            _updateState.value = UpdateUiState.Checking
+            when (val outcome = GitHubReleaseClient.fetchLatestRelease(appContext, repo, BuildConfig.VERSION_NAME)) {
+                is UpdateCheckOutcome.Available -> {
+                    _updateState.value = UpdateUiState.UpdateAvailable(outcome.info)
+                    UpdateNotificationHelper.notifyUpdateAvailable(appContext, outcome.info)
+                    if (manual) {
+                        _statusMessage.value = "Update v${outcome.info.latestVersion} available on GitHub Releases"
+                    }
+                }
+                is UpdateCheckOutcome.UpToDate -> {
+                    _updateState.value = UpdateUiState.UpToDate(outcome.latestVersion)
+                    if (manual) {
+                        _statusMessage.value = "You are on the latest version (v${BuildConfig.VERSION_NAME})"
+                    }
+                }
+                UpdateCheckOutcome.Offline -> {
+                    _updateState.value = UpdateUiState.Offline
+                    if (manual) {
+                        _statusMessage.value = "No internet connection. Continuing in offline mode."
+                    }
+                }
+                UpdateCheckOutcome.NotConfigured -> {
+                    _updateState.value = UpdateUiState.NotConfigured
+                }
+                is UpdateCheckOutcome.Error -> {
+                    _updateState.value = UpdateUiState.Error(outcome.message)
+                    if (manual) {
+                        _statusMessage.value = outcome.message
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Encrypted Backup & Restore ----
+    fun prepareEncryptedBackup(passphrase: String): ByteArray {
+        return repository.exportEncryptedBackup(_snapshot.value, passphrase)
+    }
+
+    fun parseEncryptedBackupForConfirmation(encryptedBytes: ByteArray, passphrase: String): AppDatabaseSnapshot {
+        return repository.decryptEncryptedBackup(encryptedBytes, passphrase)
+    }
+
+    fun confirmRestoreSnapshot(restored: AppDatabaseSnapshot) {
+        viewModelScope.launch {
+            val upgraded = restored.copy(
+                schemaVersion = LocalStoreRepository.CURRENT_SCHEMA_VERSION,
+                lastUpdatedIso = Formatters.nowIso()
+            )
+            repository.saveSnapshot(upgraded)
+            _snapshot.value = upgraded
+            _statusMessage.value = "Encrypted backup restored cleanly (${upgraded.clients.size} clients, ${upgraded.invoices.size} invoices)"
+        }
+    }
+
+    fun postStatusMessage(message: String) {
+        _statusMessage.value = message
+    }
+
     private fun updateAndPersist(
         message: String? = null,
         transform: (AppDatabaseSnapshot) -> AppDatabaseSnapshot
     ) {
-        val updated = transform(_snapshot.value).copy(lastUpdatedIso = Formatters.nowIso())
+        recordUserInteraction()
+        val updated = transform(_snapshot.value).copy(
+            schemaVersion = LocalStoreRepository.CURRENT_SCHEMA_VERSION,
+            lastUpdatedIso = Formatters.nowIso()
+        )
         _snapshot.value = updated
         if (message != null) {
             _statusMessage.value = message
@@ -76,7 +312,7 @@ class PremamViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- Clients ----
     fun upsertClient(record: ClientRecord) {
-        updateAndPersist("Client saved locally") { db ->
+        updateAndPersist("Client saved locally (encrypted)") { db ->
             val exists = db.clients.any { it.id == record.id }
             val next = if (exists) {
                 db.clients.map { if (it.id == record.id) record else it }
@@ -350,20 +586,19 @@ class PremamViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun resetToDemoData() {
-        updateAndPersist("Restored DEMO DATA seed") {
-            DemoDataSeed.createSeed()
-        }
-    }
-
-    fun clearAllRecords() {
-        updateAndPersist("Cleared all records (Blank Slate)") { db ->
-            AppDatabaseSnapshot(
-                schemaVersion = 1,
-                isDemoData = false,
-                lastUpdatedIso = Formatters.nowIso(),
-                settings = db.settings
-            )
+    fun clearAllRecords(resetProfileToo: Boolean = false) {
+        viewModelScope.launch {
+            val nextSettings = if (resetProfileToo) {
+                BusinessSettings(
+                    activeMonth = Formatters.currentMonthIso(),
+                    activeFiscalYear = Formatters.currentFiscalYear()
+                )
+            } else {
+                _snapshot.value.settings
+            }
+            val clean = repository.clearStorageFile(nextSettings)
+            _snapshot.value = clean
+            _statusMessage.value = "All stored records cleared"
         }
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AnnualBudgetItem
 import com.example.data.AppDatabaseSnapshot
 import com.example.data.MonthlyBudgetItem
+import com.example.security.InputValidators
 import com.example.ui.Formatters
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -32,13 +33,14 @@ fun MonthlyBudgetScreen(
 ) {
     val sym = snapshot.settings.currencySymbol
     val months = remember(snapshot.monthlyBudgets, snapshot.settings.activeMonth) {
-        (snapshot.monthlyBudgets.map { it.month } + listOf(snapshot.settings.activeMonth, "2026-12", "2026-11"))
+        (snapshot.monthlyBudgets.map { it.month } + listOf(snapshot.settings.activeMonth, Formatters.currentMonthIso()))
             .distinct()
             .sortedDescending()
     }
     var selectedMonth by remember { mutableStateOf(snapshot.settings.activeMonth) }
     var editingItem by remember { mutableStateOf<MonthlyBudgetItem?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var pendingDeleteBudget by remember { mutableStateOf<MonthlyBudgetItem?>(null) }
 
     val monthItems = remember(snapshot.monthlyBudgets, selectedMonth) {
         snapshot.monthlyBudgets.filter { it.month == selectedMonth }
@@ -192,7 +194,7 @@ fun MonthlyBudgetScreen(
                                 }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Edit budget", tint = TealAccent)
                                 }
-                                IconButton(onClick = { onDeleteBudget(item.id) }) {
+                                IconButton(onClick = { pendingDeleteBudget = item }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete budget", tint = RoseDanger)
                                 }
                             }
@@ -241,6 +243,19 @@ fun MonthlyBudgetScreen(
             }
         )
     }
+
+    pendingDeleteBudget?.let { item ->
+        ConfirmDeleteDialog(
+            title = "Delete Monthly Budget Line?",
+            message = "Delete '${item.category}' for ${item.month}?",
+            confirmLabel = "Delete Line",
+            onDismiss = { pendingDeleteBudget = null },
+            onConfirm = {
+                onDeleteBudget(item.id)
+                pendingDeleteBudget = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -251,15 +266,19 @@ private fun MonthlyBudgetDialog(
     onSave: (MonthlyBudgetItem) -> Unit
 ) {
     var month by remember { mutableStateOf(initial?.month ?: defaultMonth) }
-    var category by remember { mutableStateOf(initial?.category ?: "Staff Salaries") }
+    var category by remember { mutableStateOf(initial?.category ?: "") }
     var plannedText by remember { mutableStateOf(initial?.plannedAmount?.toInt()?.toString() ?: "") }
-    var actualText by remember { mutableStateOf(initial?.actualAmount?.toInt()?.toString() ?: "0") }
+    var actualText by remember { mutableStateOf(initial?.actualAmount?.toInt()?.toString() ?: "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
+
+    val monthValid = InputValidators.isValidMonth(month)
+    val plannedValid = InputValidators.isValidPositiveNumber(plannedText)
+    val actualValid = InputValidators.isValidNonNegativeNumber(actualText)
 
     FormDialogShell(
         title = if (initial == null) "Add Monthly Budget Line" else "Edit Monthly Budget",
         confirmLabel = "Save Budget",
-        confirmEnabled = category.isNotBlank() && (plannedText.toDoubleOrNull() ?: 0.0) > 0.0,
+        confirmEnabled = category.isNotBlank() && monthValid && plannedValid && actualValid,
         onDismiss = onDismiss,
         onConfirm = {
             onSave(
@@ -274,11 +293,34 @@ private fun MonthlyBudgetDialog(
             )
         }
     ) {
-        LabeledTextField(month, { month = it }, "Month (YYYY-MM)")
+        LabeledTextField(
+            month,
+            { month = it },
+            "Month (YYYY-MM)",
+            isError = !monthValid,
+            supportingText = if (!monthValid) "Use YYYY-MM" else null
+        )
         LabeledTextField(category, { category = it }, "Expense Category *", testTag = "budget_category_input")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LabeledTextField(plannedText, { plannedText = it }, "Planned Limit *", modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), testTag = "budget_planned_input")
-            LabeledTextField(actualText, { actualText = it }, "Actual Spent", modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            LabeledTextField(
+                plannedText,
+                { plannedText = it },
+                "Planned Limit *",
+                modifier = Modifier.weight(1f),
+                isError = plannedText.isNotBlank() && !plannedValid,
+                supportingText = if (plannedText.isNotBlank() && !plannedValid) "Enter > 0" else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                testTag = "budget_planned_input"
+            )
+            LabeledTextField(
+                actualText,
+                { actualText = it },
+                "Actual Spent",
+                modifier = Modifier.weight(1f),
+                isError = !actualValid,
+                supportingText = if (!actualValid) "Must be ≥ 0" else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
         }
         LabeledTextField(notes, { notes = it }, "Notes", singleLine = false, maxLines = 2)
     }
@@ -292,12 +334,13 @@ fun AnnualBudgetScreen(
 ) {
     val sym = snapshot.settings.currencySymbol
     val years = remember(snapshot.annualBudgets, snapshot.settings.activeFiscalYear) {
-        (snapshot.annualBudgets.map { it.fiscalYear } + listOf(snapshot.settings.activeFiscalYear, "FY 2026-27", "FY 2025-26"))
+        (snapshot.annualBudgets.map { it.fiscalYear } + listOf(snapshot.settings.activeFiscalYear, Formatters.currentFiscalYear()))
             .distinct()
     }
     var selectedYear by remember { mutableStateOf(snapshot.settings.activeFiscalYear) }
     var editingItem by remember { mutableStateOf<AnnualBudgetItem?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var pendingDeleteAnnual by remember { mutableStateOf<AnnualBudgetItem?>(null) }
 
     val yearItems = remember(snapshot.annualBudgets, selectedYear) {
         snapshot.annualBudgets.filter { it.fiscalYear == selectedYear }
@@ -431,7 +474,7 @@ fun AnnualBudgetScreen(
                                 }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Edit annual budget", tint = TealAccent)
                                 }
-                                IconButton(onClick = { onDeleteAnnualBudget(item.id) }) {
+                                IconButton(onClick = { pendingDeleteAnnual = item }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete annual budget", tint = RoseDanger)
                                 }
                             }
@@ -484,6 +527,19 @@ fun AnnualBudgetScreen(
             }
         )
     }
+
+    pendingDeleteAnnual?.let { item ->
+        ConfirmDeleteDialog(
+            title = "Delete Annual Budget Line?",
+            message = "Delete '${item.category}' (${item.fiscalYear})?",
+            confirmLabel = "Delete Line",
+            onDismiss = { pendingDeleteAnnual = null },
+            onConfirm = {
+                onDeleteAnnualBudget(item.id)
+                pendingDeleteAnnual = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -495,18 +551,24 @@ private fun AnnualBudgetDialog(
 ) {
     var fiscalYear by remember { mutableStateOf(initial?.fiscalYear ?: defaultYear) }
     var category by remember { mutableStateOf(initial?.category ?: "") }
-    var department by remember { mutableStateOf(initial?.department ?: "Operations") }
-    var q1 by remember { mutableStateOf(initial?.q1Planned?.toInt()?.toString() ?: "50000") }
-    var q2 by remember { mutableStateOf(initial?.q2Planned?.toInt()?.toString() ?: "50000") }
-    var q3 by remember { mutableStateOf(initial?.q3Planned?.toInt()?.toString() ?: "50000") }
-    var q4 by remember { mutableStateOf(initial?.q4Planned?.toInt()?.toString() ?: "50000") }
-    var actualYtd by remember { mutableStateOf(initial?.actualYtd?.toInt()?.toString() ?: "0") }
+    var department by remember { mutableStateOf(initial?.department ?: "") }
+    var q1 by remember { mutableStateOf(initial?.q1Planned?.toInt()?.toString() ?: "") }
+    var q2 by remember { mutableStateOf(initial?.q2Planned?.toInt()?.toString() ?: "") }
+    var q3 by remember { mutableStateOf(initial?.q3Planned?.toInt()?.toString() ?: "") }
+    var q4 by remember { mutableStateOf(initial?.q4Planned?.toInt()?.toString() ?: "") }
+    var actualYtd by remember { mutableStateOf(initial?.actualYtd?.toInt()?.toString() ?: "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
+
+    val quartersValid = InputValidators.isValidNonNegativeNumber(q1) &&
+        InputValidators.isValidNonNegativeNumber(q2) &&
+        InputValidators.isValidNonNegativeNumber(q3) &&
+        InputValidators.isValidNonNegativeNumber(q4) &&
+        InputValidators.isValidNonNegativeNumber(actualYtd)
 
     FormDialogShell(
         title = if (initial == null) "Add Annual Budget Item" else "Edit Annual Budget Item",
         confirmLabel = "Save Annual Plan",
-        confirmEnabled = category.isNotBlank(),
+        confirmEnabled = category.isNotBlank() && fiscalYear.isNotBlank() && quartersValid,
         onDismiss = onDismiss,
         onConfirm = {
             onSave(

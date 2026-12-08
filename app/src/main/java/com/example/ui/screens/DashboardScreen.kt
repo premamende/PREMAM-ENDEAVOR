@@ -21,13 +21,17 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppDatabaseSnapshot
 import com.example.ui.BmsScreen
 import com.example.ui.Formatters
+import com.example.ui.UpdateUiState
 import com.example.ui.components.*
 import com.example.ui.theme.*
+import com.example.update.UpdateInfo
 
 @Composable
 fun DashboardScreen(
     snapshot: AppDatabaseSnapshot,
     isWide: Boolean,
+    updateState: UpdateUiState = UpdateUiState.Idle,
+    onReviewUpdate: (UpdateInfo) -> Unit = {},
     onNavigate: (BmsScreen) -> Unit
 ) {
     val sym = snapshot.settings.currencySymbol
@@ -94,7 +98,63 @@ fun DashboardScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        DemoDataBanner(isDemoData = snapshot.isDemoData)
+        LocalStorageBanner()
+
+        if (updateState is UpdateUiState.UpdateAvailable) {
+            val info = updateState.info
+            Card(
+                colors = CardDefaults.cardColors(containerColor = TealContainer),
+                border = BorderStroke(1.dp, TealAccent.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_update_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = "Update available",
+                            tint = NavyPrimary
+                        )
+                        Column {
+                            Text(
+                                text = "Update v${info.latestVersion} Available",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = NavyPrimary
+                            )
+                            Text(
+                                text = "${info.releaseTitle} • Installed: v${info.installedVersion}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OnTealContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { onReviewUpdate(info) },
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 44.dp)
+                            .testTag("dashboard_review_update_button")
+                    ) {
+                        Text("Update")
+                    }
+                }
+            }
+        }
 
         // Quick Module Shortcuts
         Row(
@@ -387,7 +447,11 @@ private fun OpenReceivablesCard(
                 }
             }
             if (openInvoices.isEmpty()) {
-                Text("All invoices settled!", style = MaterialTheme.typography.bodySmall, color = EmeraldSuccess)
+                Text(
+                    text = if (snapshot.invoices.isEmpty()) "No invoices created yet." else "All invoices settled!",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (snapshot.invoices.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else EmeraldSuccess
+                )
             } else {
                 openInvoices.take(4).forEach { inv ->
                     val clientName = snapshot.clients.find { it.id == inv.clientId }?.businessName ?: "Client"

@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppDatabaseSnapshot
 import com.example.data.WorkTask
+import com.example.security.InputValidators
 import com.example.ui.Formatters
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -32,7 +33,7 @@ fun WorkTrackerScreen(
 ) {
     val sym = snapshot.settings.currencySymbol
     val availableMonths = remember(snapshot.workTasks, snapshot.settings.activeMonth) {
-        (snapshot.workTasks.map { it.month } + listOf(snapshot.settings.activeMonth, "2026-12", "2026-11", "2026-10"))
+        (snapshot.workTasks.map { it.month } + listOf(snapshot.settings.activeMonth, Formatters.currentMonthIso()))
             .distinct()
             .sortedDescending()
     }
@@ -41,6 +42,7 @@ fun WorkTrackerScreen(
     var statusFilter by remember { mutableStateOf("All") }
     var editingTask by remember { mutableStateOf<WorkTask?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var pendingDeleteTask by remember { mutableStateOf<WorkTask?>(null) }
 
     val monthTasks = remember(snapshot.workTasks, selectedMonth) {
         snapshot.workTasks.filter { it.month == selectedMonth }
@@ -228,7 +230,7 @@ fun WorkTrackerScreen(
                                 }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Edit task", tint = TealAccent)
                                 }
-                                IconButton(onClick = { onDeleteTask(task.id) }) {
+                                IconButton(onClick = { pendingDeleteTask = task }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete task", tint = RoseDanger)
                                 }
                             }
@@ -251,6 +253,19 @@ fun WorkTrackerScreen(
             }
         )
     }
+
+    pendingDeleteTask?.let { task ->
+        ConfirmDeleteDialog(
+            title = "Delete Work Task?",
+            message = "Delete '${task.title}' (${task.month}) from Monthly Work Tracker?",
+            confirmLabel = "Delete Task",
+            onDismiss = { pendingDeleteTask = null },
+            onConfirm = {
+                onDeleteTask(task.id)
+                pendingDeleteTask = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -269,17 +284,21 @@ private fun WorkTaskDialog(
     var month by remember { mutableStateOf(initial?.month ?: defaultMonth) }
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var serviceCategory by remember { mutableStateOf(initial?.serviceCategory ?: "GST Return") }
-    var dueDate by remember { mutableStateOf(initial?.dueDate ?: "${defaultMonth}-20") }
-    var assignedTo by remember { mutableStateOf(initial?.assignedTo ?: "Priya Sharma") }
+    var dueDate by remember { mutableStateOf(initial?.dueDate ?: Formatters.todayIso()) }
+    var assignedTo by remember { mutableStateOf(initial?.assignedTo ?: "") }
     var priority by remember { mutableStateOf(initial?.priority ?: "Medium") }
-    var billingText by remember { mutableStateOf(initial?.billingAmount?.toInt()?.toString() ?: "10000") }
+    var billingText by remember { mutableStateOf(initial?.billingAmount?.toInt()?.toString() ?: "") }
     var status by remember { mutableStateOf(initial?.status ?: "Pending") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
+
+    val monthValid = InputValidators.isValidMonth(month)
+    val dueValid = InputValidators.isValidOptionalIsoDate(dueDate)
+    val billingValid = InputValidators.isValidNonNegativeNumber(billingText)
 
     FormDialogShell(
         title = if (initial == null) "Add Monthly Work Task" else "Edit Work Task",
         confirmLabel = "Save Task",
-        confirmEnabled = snapshot.clients.isNotEmpty() && title.isNotBlank(),
+        confirmEnabled = snapshot.clients.isNotEmpty() && title.isNotBlank() && monthValid && dueValid && billingValid,
         onDismiss = onDismiss,
         onConfirm = {
             val client = snapshot.clients.getOrNull(selectedClientIdx) ?: return@FormDialogShell
@@ -312,8 +331,22 @@ private fun WorkTaskDialog(
         }
         LabeledTextField(title, { title = it }, "Task Title *", testTag = "task_title_input")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LabeledTextField(month, { month = it }, "Month (YYYY-MM)", modifier = Modifier.weight(1f))
-            LabeledTextField(dueDate, { dueDate = it }, "Due Date", modifier = Modifier.weight(1f))
+            LabeledTextField(
+                month,
+                { month = it },
+                "Month (YYYY-MM)",
+                modifier = Modifier.weight(1f),
+                isError = !monthValid,
+                supportingText = if (!monthValid) "Use YYYY-MM" else null
+            )
+            LabeledTextField(
+                dueDate,
+                { dueDate = it },
+                "Due Date (YYYY-MM-DD)",
+                modifier = Modifier.weight(1f),
+                isError = !dueValid,
+                supportingText = if (!dueValid) "Use YYYY-MM-DD" else null
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DropdownSelectorField(
@@ -345,6 +378,8 @@ private fun WorkTaskDialog(
             billingText,
             { billingText = it },
             "Billing Value",
+            isError = !billingValid,
+            supportingText = if (!billingValid) "Must be ≥ 0" else null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
         )
         LabeledTextField(notes, { notes = it }, "Notes", singleLine = false, maxLines = 2)

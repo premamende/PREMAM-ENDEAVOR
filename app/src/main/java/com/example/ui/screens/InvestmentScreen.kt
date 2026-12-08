@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppDatabaseSnapshot
 import com.example.data.InvestmentRecord
+import com.example.security.InputValidators
 import com.example.ui.Formatters
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -34,6 +35,7 @@ fun InvestmentScreen(
     var search by remember { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<InvestmentRecord?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var pendingDeleteInvestment by remember { mutableStateOf<InvestmentRecord?>(null) }
 
     val totalPlanned = snapshot.investments.sumOf { it.plannedAmount }
     val totalInvested = snapshot.investments.sumOf { it.actualInvested }
@@ -214,7 +216,7 @@ fun InvestmentScreen(
                                 }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Edit investment", tint = TealAccent)
                                 }
-                                IconButton(onClick = { onDeleteInvestment(inv.id) }) {
+                                IconButton(onClick = { pendingDeleteInvestment = inv }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete investment", tint = RoseDanger)
                                 }
                             }
@@ -241,6 +243,19 @@ fun InvestmentScreen(
             }
         )
     }
+
+    pendingDeleteInvestment?.let { inv ->
+        ConfirmDeleteDialog(
+            title = "Delete Investment Record?",
+            message = "Remove '${inv.instrumentName}' (${inv.assetClass}) from Investment Planning?",
+            confirmLabel = "Delete Record",
+            onDismiss = { pendingDeleteInvestment = null },
+            onConfirm = {
+                onDeleteInvestment(inv.id)
+                pendingDeleteInvestment = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -251,20 +266,27 @@ private fun InvestmentFormDialog(
 ) {
     var instrumentName by remember { mutableStateOf(initial?.instrumentName ?: "") }
     var assetClass by remember { mutableStateOf(initial?.assetClass ?: "Fixed Deposit") }
-    var goal by remember { mutableStateOf(initial?.goal ?: "Working Capital Reserve") }
+    var goal by remember { mutableStateOf(initial?.goal ?: "") }
     var plannedText by remember { mutableStateOf(initial?.plannedAmount?.toInt()?.toString() ?: "") }
-    var actualText by remember { mutableStateOf(initial?.actualInvested?.toInt()?.toString() ?: "0") }
-    var currentValText by remember { mutableStateOf(initial?.currentValue?.toInt()?.toString() ?: "0") }
-    var returnPctText by remember { mutableStateOf(initial?.expectedReturnPct?.toString() ?: "7.5") }
+    var actualText by remember { mutableStateOf(initial?.actualInvested?.toInt()?.toString() ?: "") }
+    var currentValText by remember { mutableStateOf(initial?.currentValue?.toInt()?.toString() ?: "") }
+    var returnPctText by remember { mutableStateOf(initial?.expectedReturnPct?.toString() ?: "") }
     var investDate by remember { mutableStateOf(initial?.investmentDate ?: Formatters.todayIso()) }
-    var maturityDate by remember { mutableStateOf(initial?.maturityDate ?: "2027-12-31") }
+    var maturityDate by remember { mutableStateOf(initial?.maturityDate ?: "") }
     var status by remember { mutableStateOf(initial?.status ?: "Planned") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
+
+    val plannedValid = InputValidators.isValidPositiveNumber(plannedText)
+    val numbersValid = InputValidators.isValidNonNegativeNumber(actualText) &&
+        InputValidators.isValidNonNegativeNumber(currentValText) &&
+        InputValidators.isValidNonNegativeNumber(returnPctText)
+    val datesValid = InputValidators.isValidOptionalIsoDate(investDate) &&
+        InputValidators.isValidOptionalIsoDate(maturityDate)
 
     FormDialogShell(
         title = if (initial == null) "Record Planned / Actual Investment" else "Edit Investment",
         confirmLabel = "Save Investment",
-        confirmEnabled = instrumentName.isNotBlank() && (plannedText.toDoubleOrNull() ?: 0.0) > 0.0,
+        confirmEnabled = instrumentName.isNotBlank() && plannedValid && numbersValid && datesValid,
         onDismiss = onDismiss,
         onConfirm = {
             onSave(

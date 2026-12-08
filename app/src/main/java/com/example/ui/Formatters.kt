@@ -2,6 +2,7 @@ package com.example.ui
 
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -50,6 +51,19 @@ object Formatters {
 
     fun todayIso(): String {
         return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+
+    fun currentMonthIso(): String {
+        return SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+    }
+
+    fun currentFiscalYear(): String {
+        val cal = Calendar.getInstance()
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) // 0 = Jan, 3 = Apr
+        val startYear = if (month >= Calendar.APRIL) year else year - 1
+        val endYearShort = (startYear + 1) % 100
+        return String.format(Locale.US, "FY %d-%02d", startYear, endYearShort)
     }
 
     fun nowIso(): String {

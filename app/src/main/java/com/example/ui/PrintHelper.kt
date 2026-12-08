@@ -77,10 +77,10 @@ object PrintHelper {
           <div class="header">
             <div>
               <div class="brand">${escape(s.companyName)}</div>
-              <div class="sub">${escape(s.tagline)}</div>
-              <div>${escape(s.address)}</div>
-              <div>${escape(s.phone)} | ${escape(s.email)}</div>
-              <div>Tax ID / GSTIN: ${escape(s.taxId)}</div>
+              ${if (s.tagline.isNotBlank()) "<div class=\"sub\">${escape(s.tagline)}</div>" else ""}
+              ${if (s.address.isNotBlank()) "<div>${escape(s.address)}</div>" else ""}
+              ${if (s.phone.isNotBlank() || s.email.isNotBlank()) "<div>${listOf(s.phone, s.email).filter { it.isNotBlank() }.joinToString(" | ") { escape(it) }}</div>" else ""}
+              ${if (s.taxId.isNotBlank()) "<div>Tax ID / GSTIN: ${escape(s.taxId)}</div>" else ""}
             </div>
             <div class="meta">
               <div style="font-size:18px;font-weight:bold;color:#0B2943;">TAX INVOICE</div>
@@ -96,13 +96,12 @@ object PrintHelper {
               <h4>Bill To</h4>
               <strong>${escape(client?.businessName ?: "Client")}</strong><br/>
               Attn: ${escape(client?.contactPerson ?: "-")}<br/>
-              ${escape(client?.address ?: "-")}<br/>
-              GSTIN/PAN: ${escape(client?.gstinPan ?: "-")}
+              ${escape(client?.address?.ifBlank { "-" } ?: "-")}<br/>
+              GSTIN/PAN: ${escape(client?.gstinPan?.ifBlank { "-" } ?: "-")}
             </div>
             <div class="box">
               <h4>Notes & Payment Terms</h4>
-              ${escape(invoice.notes.ifBlank { "Payment due on or before due date via NEFT/RTGS/UPI." })}<br/><br/>
-              <em>Prototype Demo Document — Non-Production Output</em>
+              ${escape(invoice.notes.ifBlank { "Payment due on or before due date." })}
             </div>
           </div>
 
@@ -130,7 +129,7 @@ object PrintHelper {
           </table>
 
           <div class="footer">
-            <div>Generated locally by Premam Endeavor BMS (Prototype Demo Data)</div>
+            <div>Generated locally by ${escape(s.companyName)} BMS</div>
             <div>Authorized Signatory</div>
           </div>
         </body>
@@ -150,33 +149,42 @@ object PrintHelper {
         val totalCollected = snapshot.invoices.sumOf { it.paidAmount }
         val totalOutstanding = snapshot.invoices.sumOf { it.balanceDue }
 
-        val clientRows = snapshot.clients.joinToString("\n") { c ->
-            val billed = snapshot.invoices.filter { it.clientId == c.id }.sumOf { it.grandTotal }
-            val paid = snapshot.invoices.filter { it.clientId == c.id }.sumOf { it.paidAmount }
-            val due = (billed - paid).coerceAtLeast(0.0)
-            val tasksDone = snapshot.workTasks.count { it.clientId == c.id && it.status == "Completed" }
-            val tasksTotal = snapshot.workTasks.count { it.clientId == c.id }
-            """
-            <tr>
-              <td>${escape(c.code)} - ${escape(c.businessName)}</td>
-              <td>${escape(c.status)}</td>
-              <td class="num">$tasksDone / $tasksTotal</td>
-              <td class="num">${Formatters.formatCurrency(billed, sym)}</td>
-              <td class="num">${Formatters.formatCurrency(paid, sym)}</td>
-              <td class="num">${Formatters.formatCurrency(due, sym)}</td>
-            </tr>
-            """.trimIndent()
+        val clientRows = if (snapshot.clients.isEmpty()) {
+            """<tr><td colspan="6" style="text-align:center;color:#64748B;">No client records entered yet.</td></tr>"""
+        } else {
+            snapshot.clients.joinToString("\n") { c ->
+                val billed = snapshot.invoices.filter { it.clientId == c.id }.sumOf { it.grandTotal }
+                val paid = snapshot.invoices.filter { it.clientId == c.id }.sumOf { it.paidAmount }
+                val due = (billed - paid).coerceAtLeast(0.0)
+                val tasksDone = snapshot.workTasks.count { it.clientId == c.id && it.status == "Completed" }
+                val tasksTotal = snapshot.workTasks.count { it.clientId == c.id }
+                """
+                <tr>
+                  <td>${escape(c.code)} - ${escape(c.businessName)}</td>
+                  <td>${escape(c.status)}</td>
+                  <td class="num">$tasksDone / $tasksTotal</td>
+                  <td class="num">${Formatters.formatCurrency(billed, sym)}</td>
+                  <td class="num">${Formatters.formatCurrency(paid, sym)}</td>
+                  <td class="num">${Formatters.formatCurrency(due, sym)}</td>
+                </tr>
+                """.trimIndent()
+            }
         }
 
-        val budgetRows = snapshot.monthlyBudgets.filter { it.month == s.activeMonth }.joinToString("\n") { b ->
-            """
-            <tr>
-              <td>${escape(b.category)}</td>
-              <td class="num">${Formatters.formatCurrency(b.plannedAmount, sym)}</td>
-              <td class="num">${Formatters.formatCurrency(b.actualAmount, sym)}</td>
-              <td class="num">${Formatters.formatCurrency(b.variance, sym)}</td>
-            </tr>
-            """.trimIndent()
+        val monthBudgets = snapshot.monthlyBudgets.filter { it.month == s.activeMonth }
+        val budgetRows = if (monthBudgets.isEmpty()) {
+            """<tr><td colspan="4" style="text-align:center;color:#64748B;">No monthly budget entries for ${escape(s.activeMonth)}.</td></tr>"""
+        } else {
+            monthBudgets.joinToString("\n") { b ->
+                """
+                <tr>
+                  <td>${escape(b.category)}</td>
+                  <td class="num">${Formatters.formatCurrency(b.plannedAmount, sym)}</td>
+                  <td class="num">${Formatters.formatCurrency(b.actualAmount, sym)}</td>
+                  <td class="num">${Formatters.formatCurrency(b.variance, sym)}</td>
+                </tr>
+                """.trimIndent()
+            }
         }
 
         return """
@@ -205,11 +213,11 @@ object PrintHelper {
           <div class="top">
             <div>
               <div class="title">${escape(s.companyName)} — ${escape(reportTitle)}</div>
-              <div class="sub">${escape(s.tagline)} | Period: ${escape(s.activeMonth)} (${escape(s.activeFiscalYear)})</div>
+              <div class="sub">${if (s.tagline.isNotBlank()) "${escape(s.tagline)} | " else ""}Period: ${escape(s.activeMonth)} (${escape(s.activeFiscalYear)})</div>
             </div>
             <div style="text-align:right;">
               <div>Generated: ${Formatters.todayIso()}</div>
-              <div><strong>DEMO DATA PROTOTYPE</strong></div>
+              <div><strong>LOCAL MIS REPORT</strong></div>
             </div>
           </div>
 
@@ -251,7 +259,7 @@ object PrintHelper {
           </table>
 
           <div class="note">
-            Prototype MIS Report generated locally on device. Not intended as audited statutory accounting output.
+            MIS Report generated locally on device by ${escape(s.companyName)} BMS.
           </div>
         </body>
         </html>

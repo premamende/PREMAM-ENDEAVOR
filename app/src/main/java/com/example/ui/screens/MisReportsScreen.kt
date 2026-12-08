@@ -164,22 +164,26 @@ fun MisReportsScreen(snapshot: AppDatabaseSnapshot) {
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Client Billing & Receivables Matrix", style = MaterialTheme.typography.titleMedium)
-                            snapshot.clients.forEach { client ->
-                                val invs = snapshot.invoices.filter { it.clientId == client.id }
-                                val billed = invs.sumOf { it.grandTotal }
-                                val paid = invs.sumOf { it.paidAmount }
-                                val due = (billed - paid).coerceAtLeast(0.0)
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${client.code} • ${client.businessName}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                        StatusPill(client.status)
+                            if (snapshot.clients.isEmpty()) {
+                                Text("No client records entered yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                snapshot.clients.forEach { client ->
+                                    val invs = snapshot.invoices.filter { it.clientId == client.id }
+                                    val billed = invs.sumOf { it.grandTotal }
+                                    val paid = invs.sumOf { it.paidAmount }
+                                    val due = (billed - paid).coerceAtLeast(0.0)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("${client.code} • ${client.businessName}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                            StatusPill(client.status)
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Billed: ${Formatters.formatCurrency(billed, sym)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily))
+                                            Text("Paid: ${Formatters.formatCurrency(paid, sym)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = EmeraldSuccess)
+                                            Text("Due: ${Formatters.formatCurrency(due, sym)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold), color = if (due > 0) RoseDanger else EmeraldSuccess)
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                     }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Billed: ${Formatters.formatCurrency(billed, sym)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily))
-                                        Text("Paid: ${Formatters.formatCurrency(paid, sym)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = EmeraldSuccess)
-                                        Text("Due: ${Formatters.formatCurrency(due, sym)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold), color = if (due > 0) RoseDanger else EmeraldSuccess)
-                                    }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                 }
                             }
                         }
@@ -197,19 +201,27 @@ fun MisReportsScreen(snapshot: AppDatabaseSnapshot) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Monthly & Annual Budget Variance", style = MaterialTheme.typography.titleMedium)
                             Text("Monthly ($activeMonth)", style = MaterialTheme.typography.labelMedium, color = TealAccent)
-                            monthBudgets.forEach { b ->
-                                MisRow(
-                                    b.category,
-                                    "Plan ${Formatters.formatCompactCurrency(b.plannedAmount, sym)} | Act ${Formatters.formatCompactCurrency(b.actualAmount, sym)} | Var ${Formatters.formatCompactCurrency(b.variance, sym)}"
-                                )
+                            if (monthBudgets.isEmpty()) {
+                                Text("No monthly budget entries for $activeMonth.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                monthBudgets.forEach { b ->
+                                    MisRow(
+                                        b.category,
+                                        "Plan ${Formatters.formatCompactCurrency(b.plannedAmount, sym)} | Act ${Formatters.formatCompactCurrency(b.actualAmount, sym)} | Var ${Formatters.formatCompactCurrency(b.variance, sym)}"
+                                    )
+                                }
                             }
                             HorizontalDivider()
                             Text("Annual (${snapshot.settings.activeFiscalYear})", style = MaterialTheme.typography.labelMedium, color = TealAccent)
-                            snapshot.annualBudgets.forEach { ab ->
-                                MisRow(
-                                    ab.category,
-                                    "Plan ${Formatters.formatCompactCurrency(ab.annualPlanned, sym)} | YTD ${Formatters.formatCompactCurrency(ab.actualYtd, sym)}"
-                                )
+                            if (snapshot.annualBudgets.isEmpty()) {
+                                Text("No annual budget entries recorded.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                snapshot.annualBudgets.forEach { ab ->
+                                    MisRow(
+                                        ab.category,
+                                        "Plan ${Formatters.formatCompactCurrency(ab.annualPlanned, sym)} | YTD ${Formatters.formatCompactCurrency(ab.actualYtd, sym)}"
+                                    )
+                                }
                             }
                         }
                     }
@@ -226,13 +238,17 @@ fun MisReportsScreen(snapshot: AppDatabaseSnapshot) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Work Compliance Delivery by Service", style = MaterialTheme.typography.titleMedium)
                             val byCategory = snapshot.workTasks.groupBy { it.serviceCategory }
-                            byCategory.forEach { (cat, tasks) ->
-                                val done = tasks.count { it.status == "Completed" }
-                                val value = tasks.sumOf { it.billingAmount }
-                                MisRow(
-                                    "$cat ($done/${tasks.size} done)",
-                                    Formatters.formatCurrency(value, sym)
-                                )
+                            if (byCategory.isEmpty()) {
+                                Text("No work tracker tasks recorded yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                byCategory.forEach { (cat, tasks) ->
+                                    val done = tasks.count { it.status == "Completed" }
+                                    val value = tasks.sumOf { it.billingAmount }
+                                    MisRow(
+                                        "$cat ($done/${tasks.size} done)",
+                                        Formatters.formatCurrency(value, sym)
+                                    )
+                                }
                             }
                         }
                     }
@@ -335,7 +351,11 @@ private fun PrintableMisReportDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("${s.companyName} — $reportTitle", style = MaterialTheme.typography.titleLarge, color = NavyPrimary)
-                    Text("${s.tagline} • Generated ${Formatters.todayIso()} • DEMO DATA", style = MaterialTheme.typography.labelSmall, color = TealAccent)
+                    Text(
+                        "${if (s.tagline.isNotBlank()) "${s.tagline} • " else ""}Generated ${Formatters.todayIso()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TealAccent
+                    )
                     HorizontalDivider(thickness = 2.dp, color = NavyPrimary)
 
                     MisRow("Ledger Total Income", Formatters.formatCurrency(totalIncome, sym), bold = true)
@@ -348,14 +368,18 @@ private fun PrintableMisReportDialog(
 
                     HorizontalDivider(color = SlateBorder)
                     Text("Client Summary", style = MaterialTheme.typography.titleSmall, color = NavyPrimary)
-                    snapshot.clients.forEach { c ->
-                        val billed = snapshot.invoices.filter { it.clientId == c.id }.sumOf { it.grandTotal }
-                        val due = snapshot.invoices.filter { it.clientId == c.id }.sumOf { it.balanceDue }
-                        MisRow("${c.code} ${c.businessName}", "Billed ${Formatters.formatCompactCurrency(billed, sym)} | Due ${Formatters.formatCompactCurrency(due, sym)}")
+                    if (snapshot.clients.isEmpty()) {
+                        Text("No client records entered yet.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                    } else {
+                        snapshot.clients.forEach { c ->
+                            val billed = snapshot.invoices.filter { it.clientId == c.id }.sumOf { it.grandTotal }
+                            val due = snapshot.invoices.filter { it.clientId == c.id }.sumOf { it.balanceDue }
+                            MisRow("${c.code} ${c.businessName}", "Billed ${Formatters.formatCompactCurrency(billed, sym)} | Due ${Formatters.formatCompactCurrency(due, sym)}")
+                        }
                     }
                     HorizontalDivider(color = SlateBorder)
                     Text(
-                        "Prototype MIS report generated locally on device. Not a statutory audited statement.",
+                        "MIS report generated locally on device by ${s.companyName} BMS.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted
                     )

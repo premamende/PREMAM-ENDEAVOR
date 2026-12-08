@@ -37,6 +37,7 @@ fun DocumentRegisterScreen(
     var search by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("All") }
     var showForm by remember { mutableStateOf(false) }
+    var pendingDeleteDoc by remember { mutableStateOf<ClientDocument?>(null) }
 
     val categories = listOf("All", "KYC", "GST Filing", "Tax Return", "Agreement", "Audit Working Paper", "Financial Statement", "Other")
 
@@ -189,7 +190,7 @@ fun DocumentRegisterScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = { onDeleteDocument(doc.id) }) {
+                            IconButton(onClick = { pendingDeleteDoc = doc }) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Delete document", tint = RoseDanger)
                             }
                         }
@@ -209,6 +210,19 @@ fun DocumentRegisterScreen(
             }
         )
     }
+
+    pendingDeleteDoc?.let { doc ->
+        ConfirmDeleteDialog(
+            title = "Delete Document Entry?",
+            message = "Remove '${doc.title}' (${doc.fileName}) from the document register?",
+            confirmLabel = "Delete Document",
+            onDismiss = { pendingDeleteDoc = null },
+            onConfirm = {
+                onDeleteDocument(doc.id)
+                pendingDeleteDoc = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -222,9 +236,9 @@ private fun DocumentUploadDialog(
     var selectedClientIdx by remember { mutableStateOf(0) }
     var title by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("GST Filing") }
-    var period by remember { mutableStateOf("Dec 2026") }
+    var period by remember { mutableStateOf("") }
     var fileName by remember { mutableStateOf("") }
-    var mimeType by remember { mutableStateOf("application/pdf") }
+    var mimeType by remember { mutableStateOf("") }
     var fileSizeBytes by remember { mutableStateOf(0L) }
     var localUri by remember { mutableStateOf<String?>(null) }
     var referenceNo by remember { mutableStateOf("") }

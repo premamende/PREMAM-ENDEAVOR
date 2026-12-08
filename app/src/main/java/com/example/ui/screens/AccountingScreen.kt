@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AccountingEntry
 import com.example.data.AppDatabaseSnapshot
+import com.example.security.InputValidators
 import com.example.ui.Formatters
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -33,6 +34,7 @@ fun AccountingScreen(
     var typeFilter by remember { mutableStateOf("All") }
     var editingEntry by remember { mutableStateOf<AccountingEntry?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var pendingDeleteEntry by remember { mutableStateOf<AccountingEntry?>(null) }
 
     val totalIncome = remember(snapshot.accountingEntries) {
         snapshot.accountingEntries.filter { it.type == "Income" }.sumOf { it.amount }
@@ -188,7 +190,7 @@ fun AccountingScreen(
                                 }) {
                                     Icon(Icons.Default.Edit, contentDescription = "Edit voucher", tint = TealAccent)
                                 }
-                                IconButton(onClick = { onDeleteEntry(entry.id) }) {
+                                IconButton(onClick = { pendingDeleteEntry = entry }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete voucher", tint = RoseDanger)
                                 }
                             }
@@ -207,6 +209,19 @@ fun AccountingScreen(
             onSave = {
                 onSaveEntry(it)
                 showForm = false
+            }
+        )
+    }
+
+    pendingDeleteEntry?.let { entry ->
+        ConfirmDeleteDialog(
+            title = "Delete Accounting Voucher?",
+            message = "Delete ${entry.voucherNo} (${entry.partyName}) for ${Formatters.formatCurrency(entry.amount, sym)}?",
+            confirmLabel = "Delete Voucher",
+            onDismiss = { pendingDeleteEntry = null },
+            onConfirm = {
+                onDeleteEntry(entry.id)
+                pendingDeleteEntry = null
             }
         )
     }
@@ -231,7 +246,7 @@ private fun AccountingFormDialog(
     var amountText by remember { mutableStateOf(initial?.amount?.toInt()?.toString() ?: "") }
     var voucherNo by remember {
         mutableStateOf(
-            initial?.voucherNo ?: "VCH-${2600 + snapshot.accountingEntries.size + 1}"
+            initial?.voucherNo ?: "VCH-${String.format("%03d", snapshot.accountingEntries.size + 1)}"
         )
     }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
@@ -239,10 +254,13 @@ private fun AccountingFormDialog(
     val incomeCategories = listOf("Retainer Fees", "Tax & Audit Fees", "Invoice Collection", "Advisory Fees", "Other Income")
     val expenseCategories = listOf("Staff Salaries", "Office Rent", "Software & Cloud Tools", "Utilities & Telecom", "Client Travel & Conveyance", "Marketing & Client Hospitality", "Operating Expenses")
 
+    val dateValid = InputValidators.isValidIsoDate(date)
+    val amountValid = InputValidators.isValidPositiveNumber(amountText)
+
     FormDialogShell(
         title = if (initial == null) "Record Accounting Voucher" else "Edit Voucher",
         confirmLabel = "Save Entry",
-        confirmEnabled = partyName.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) > 0.0,
+        confirmEnabled = partyName.isNotBlank() && dateValid && amountValid,
         onDismiss = onDismiss,
         onConfirm = {
             onSave(
@@ -272,7 +290,14 @@ private fun AccountingFormDialog(
                 },
                 modifier = Modifier.weight(1f)
             )
-            LabeledTextField(date, { date = it }, "Date (YYYY-MM-DD)", modifier = Modifier.weight(1f))
+            LabeledTextField(
+                date,
+                { date = it },
+                "Date (YYYY-MM-DD)",
+                modifier = Modifier.weight(1f),
+                isError = !dateValid,
+                supportingText = if (!dateValid) "Use YYYY-MM-DD" else null
+            )
         }
         DropdownSelectorField(
             label = "Ledger Category",
@@ -287,6 +312,8 @@ private fun AccountingFormDialog(
                 { amountText = it },
                 "Amount *",
                 modifier = Modifier.weight(1f),
+                isError = amountText.isNotBlank() && !amountValid,
+                supportingText = if (amountText.isNotBlank() && !amountValid) "Enter > 0" else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 testTag = "acc_amount_input"
             )

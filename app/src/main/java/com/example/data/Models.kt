@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.ui.Formatters
 import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
@@ -64,7 +65,7 @@ data class AccountingEntry(
     val notes: String = ""
 ) {
     val month: String
-        get() = if (date.length >= 7) date.substring(0, 7) else "2026-12"
+        get() = if (date.length >= 7) date.substring(0, 7) else Formatters.currentMonthIso()
 }
 
 @JsonClass(generateAdapter = true)
@@ -125,7 +126,7 @@ data class MonthlyBudgetItem(
 @JsonClass(generateAdapter = true)
 data class AnnualBudgetItem(
     val id: String,
-    val fiscalYear: String, // e.g., FY 2026-27
+    val fiscalYear: String,
     val category: String,
     val department: String,
     val q1Planned: Double,
@@ -161,23 +162,24 @@ data class InvestmentRecord(
 @JsonClass(generateAdapter = true)
 data class BusinessSettings(
     val companyName: String = "PREMAM ENDEAVOR",
-    val tagline: String = "Business Management & Accounting Practice",
-    val address: String = "Suite 402, Meridian Corporate Hub, Nariman Point, Mumbai 400021",
-    val phone: String = "+91 22 4890 3120",
-    val email: String = "accounts@premamendeavor.demo",
-    val taxId: String = "27AABCP4921M1Z5",
+    val tagline: String = "",
+    val address: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val taxId: String = "",
     val currencySymbol: String = "₹",
-    val defaultTaxPercent: Double = 18.0,
+    val defaultTaxPercent: Double = 0.0,
     val darkMode: Boolean = false,
-    val activeMonth: String = "2026-12",
-    val activeFiscalYear: String = "FY 2026-27"
+    val activeMonth: String = Formatters.currentMonthIso(),
+    val activeFiscalYear: String = Formatters.currentFiscalYear(),
+    val githubRepo: String = "",
+    val autoCheckUpdates: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
 data class AppDatabaseSnapshot(
-    val schemaVersion: Int = 1,
-    val isDemoData: Boolean = true,
-    val lastUpdatedIso: String = "2026-12-07T23:40:00",
+    val schemaVersion: Int = 3,
+    val lastUpdatedIso: String = "",
     val settings: BusinessSettings = BusinessSettings(),
     val clients: List<ClientRecord> = emptyList(),
     val documents: List<ClientDocument> = emptyList(),
