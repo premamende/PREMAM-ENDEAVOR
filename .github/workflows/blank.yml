@@ -1,4 +1,3 @@
--
 name: Build Premam Endeavor APK
 
 on: [push, workflow_dispatch]
