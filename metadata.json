@@ -1,0 +1,6 @@
+{
+  "name": "Premam Endeavor",
+  "description": "Premam Endeavor – Business Management System for client records, monthly work tracking, accounting, invoicing, payments, budgets, investments, and MIS reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
